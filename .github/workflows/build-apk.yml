@@ -1,0 +1,58 @@
+name: Build MQ AI APK
+on: workflow_dispatch
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply rebrand
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          import glob,re,json
+          from PIL import Image,ImageDraw,ImageFont
+          def sub(f,a,b):
+              s=open(f,encoding='utf-8').read(); n=re.sub(a,b,s)
+              if n!=s: open(f,'w',encoding='utf-8').write(n)
+          # name (visible text only)
+          for f in glob.glob('src/locales/*/common.json'): sub(f,r'AnythingLLM(?: Mobile)?(?![ -]?(Desktop|Cloud|Server|[Ss]erver))','MQ AI')
+          for f in glob.glob('android/app/src/*/res/values/strings.xml'): sub(f,'AnythingLLM','MQ AI')
+          sub('app.json',r'("displayName": )"AnythingLLM"',r'\1"MQ AI"')
+          # accent colors -> teal
+          C={'36BFFA':'2DD4BF','0284C7':'0D9488','84CAFF':'5EEAD4','7CD4FD':'5EEAD4','B2DDFF':'99F6E4'}
+          for f in glob.glob('src/**/*.ts*',recursive=True)+['App.tsx']:
+              for a,b in C.items(): sub(f,'(?i)#'+a,'#'+b)
+          # icons
+          font='android/app/src/main/assets/fonts/PlusJakartaSans-ExtraBold.ttf'
+          teal=(13,148,136,255)
+          def art(n,bg,scale):
+              im=Image.new('RGBA',(n,n),bg); d=ImageDraw.Draw(im)
+              if scale: d.text((n/2,n/2),'MQ',font=ImageFont.truetype(font,int(n*scale)),fill='white',anchor='mm')
+              return im
+          for f in glob.glob('android/app/src/main/res/mipmap-*/ic_launcher*.png'):
+              n=Image.open(f).width; k=f.rsplit('/',1)[1]
+              if k=='ic_launcher.png': im=art(n,teal,.4)
+              elif 'background' in k: im=art(n,teal,0)
+              else: im=art(n,(0,0,0,0),.28)
+              im.save(f)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: yarn install --frozen-lockfile
+      - name: Bundle JavaScript into the APK
+        run: |
+          cp .env.example .env
+          mkdir -p android/app/src/main/assets
+          npx react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+      - name: Build APK
+        run: cd android && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MQ-AI-apk
+          path: android/app/build/outputs/apk/debug/*.apk
